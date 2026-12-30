@@ -1,1 +1,68 @@
+<!DOCTYPE html>
+<html lang="tr"><head><meta charset="utf-8">
+<style>
+body{margin:0;font-family:system-ui,sans-serif}
+button{width:100%;min-height:52px;border:0;border-radius:12px;font-size:17px;font-weight:700;
+ background:#7a4a24;color:#fff;cursor:pointer}
+button.on{background:#1e7d46}
+#info{font-size:13px;padding:6px 10px;margin-top:4px;border-radius:8px;background:#f4ece4;color:#3a2313}
+</style></head><body>
+<button id="btn">🔊 Sesli Uyarıları Aktifleştir (Test)</button>
+<div id="info">Bu cihazdan anons duymak için butona bir kez dokunun.</div>
+<script>
+const btn = document.getElementById("btn"), info = document.getElementById("info");
+let events = [], offset = 0, active = false, ctx = null;
+let spoken = new Set();
+try { spoken = new Set(JSON.parse(localStorage.getItem("anons") || "[]")); } catch (e) {}
+
+function send(type, data) {
+  window.parent.postMessage(Object.assign({isStreamlitMessage: true, type: type}, data), "*");
+}
+function beep() {
+  if (!ctx) return;
+  [0, .25].forEach(t => {
+    const o = ctx.createOscillator(), g = ctx.createGain();
+    o.frequency.value = 880; g.gain.value = .25; o.connect(g); g.connect(ctx.destination);
+    o.start(ctx.currentTime + t); o.stop(ctx.currentTime + t + .18);
+  });
+}
+function speak(text) {
+  info.textContent = "📢 " + text;
+  beep();
+  if (!("speechSynthesis" in window)) { info.textContent += " (Bu tarayıcı sesli okumayı desteklemiyor)"; return; }
+  const u = new SpeechSynthesisUtterance(text);
+  u.lang = "tr-TR"; u.rate = .95;
+  const voice = speechSynthesis.getVoices().find(v => v.lang.replace("_", "-").startsWith("tr"));
+  if (voice) u.voice = voice;
+  speechSynthesis.speak(u);   // art arda gelen anonslar sıraya girer
+}
+btn.onclick = () => {
+  active = true;
+  const AC = window.AudioContext || window.webkitAudioContext;
+  if (AC) { ctx = ctx || new AC(); ctx.resume(); }
+  btn.className = "on"; btn.textContent = "✅ Sesli uyarılar açık (tekrar test et)";
+  speak("Sesli uyarılar aktif");
+  setTimeout(tick, 100);
+};
+function tick() {
+  if (!active) return;
+  const now = Date.now() / 1000 + offset;   // sunucu saati esas alınır
+  events.forEach(e => {
+    if (!spoken.has(e.id) && now >= e.at && now <= e.at + e.ttl) {
+      spoken.add(e.id);
+      try { localStorage.setItem("anons", JSON.stringify([...spoken].slice(-200))); } catch (x) {}
+      speak(e.text);
+    }
+  });
+}
+window.addEventListener("message", ev => {
+  if (ev.data.type !== "streamlit:render") return;
+  events = ev.data.args.events || [];
+  offset = ev.data.args.server_now - Date.now() / 1000;
+  tick();
+});
+setInterval(tick, 1000);
+send("streamlit:componentReady", {apiVersion: 1});
+send("streamlit:setFrameHeight", {height: 100});
+</script></body></html>
 
